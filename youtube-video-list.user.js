@@ -1,9 +1,11 @@
 // ==UserScript==
 // @name         YouTube video metadata list
 // @namespace    local.youtube-video-list
-// @version      1.0.6
+// @version      1.0.7
 // @description  Open a text list of YouTube video metadata on the current page.
 // @match        https://www.youtube.com/*
+// @downloadURL  https://raw.githubusercontent.com/neconohitomi/youtubeVideoList/main/youtube-video-list.user.js
+// @updateURL    https://raw.githubusercontent.com/neconohitomi/youtubeVideoList/main/youtube-video-list.user.js
 // @run-at       document-idle
 // @grant        none
 // ==/UserScript==
