@@ -1,0 +1,176 @@
+// ==UserScript==
+// @name         YouTube video metadata list
+// @namespace    local.youtube-video-list
+// @version      1.0.4
+// @description  Open a text list of YouTube video metadata on the current page.
+// @match        https://www.youtube.com/*
+// @run-at       document-idle
+// @grant        none
+// ==/UserScript==
+
+(function () {
+  'use strict';
+
+  const HOTKEY = 'a';
+  const CARD_SELECTOR = [
+    'ytd-video-renderer',
+    'ytd-rich-item-renderer',
+    'ytd-rich-grid-media',
+    'ytd-grid-video-renderer',
+    'ytd-compact-video-renderer',
+    'ytd-playlist-video-renderer',
+    'yt-lockup-view-model',
+  ].join(',');
+
+  function textFrom(root, selectors) {
+    for (const selector of selectors) {
+      const element = root.querySelector(selector);
+      const value = element?.textContent?.replace(/\s+/g, ' ').trim();
+      if (value) return value;
+    }
+    return '';
+  }
+
+  function walk(value, visit) {
+    if (!value || typeof value !== 'object') return;
+    visit(value);
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item, visit);
+    } else {
+      for (const item of Object.values(value)) walk(item, visit);
+    }
+  }
+
+  function extractFromInitialData(data, videos, allowedIds) {
+    if (!data) return;
+
+    walk(data, (node) => {
+      const model = node.lockupViewModel;
+      const metadata = model?.metadata?.lockupMetadataViewModel;
+      if (!model || !metadata) return;
+
+      let id = '';
+      walk(model, (part) => {
+        if (!id && typeof part.videoId === 'string' && /^[\w-]{11}$/.test(part.videoId)) {
+          id = part.videoId;
+        }
+        if (!id && typeof part.url === 'string') {
+          id = part.url.match(/\/vi\/([\w-]{11})\//)?.[1] || '';
+        }
+      });
+      if (!id || !allowedIds.has(id)) return;
+
+      const title = metadata.title?.content || '(タイトルなし)';
+      const rows = metadata.metadata?.contentMetadataViewModel?.metadataRows || [];
+      const rowTexts = rows.flatMap((row) => (row.metadataParts || [])
+        .map((part) => part.text?.content || '')).filter(Boolean);
+      const channel = rowTexts[0] || '(チャンネル名なし)';
+
+      let duration = '';
+      walk(model.contentImage?.thumbnailViewModel?.overlays, (part) => {
+        const badge = part.thumbnailBadgeViewModel;
+        if (!duration && typeof badge?.text === 'string' && /^\d{1,2}:\d{2}(?::\d{2})?$/.test(badge.text)) {
+          duration = badge.text;
+        }
+      });
+
+      if (!videos.has(id)) videos.set(id, [channel, title, duration || '(長さなし)']);
+    });
+  }
+
+  function csvCell(value) {
+    return `"${String(value ?? '').replace(/"/g, '""')}"`;
+  }
+
+  function collectVideos() {
+    const videos = new Map();
+    const contentAreas = document.querySelectorAll(
+      'ytd-app > #content > ytd-page-manager > ytd-browse > ' +
+      'ytd-two-column-browse-results-renderer > #primary > ' +
+      'ytd-rich-grid-renderer > #contents'
+    );
+    if (contentAreas.length !== 1) return videos;
+    const contents = contentAreas[0];
+
+    const allowedIds = new Set();
+    for (const link of contents.querySelectorAll('a[href]')) {
+      try {
+        const url = new URL(link.href, location.href);
+        if (url.hostname === 'www.youtube.com' && url.pathname === '/watch') {
+          const id = url.searchParams.get('v');
+          if (id && /^[\w-]{11}$/.test(id)) allowedIds.add(id);
+        }
+      } catch {
+        // Ignore malformed or non-video links inside the selected contents area.
+      }
+    }
+
+    // YouTube's current home-page cards are stored as lockupViewModel entries
+    // in ytInitialData; only include IDs also present in the selected DOM area.
+    extractFromInitialData(window.ytInitialData, videos, allowedIds);
+
+    for (const link of contents.querySelectorAll('a[href]')) {
+      let url;
+      try {
+        url = new URL(link.href, location.href);
+      } catch {
+        continue;
+      }
+
+      if (url.hostname !== 'www.youtube.com' || url.pathname !== '/watch') continue;
+      const id = url.searchParams.get('v');
+      if (!id || !/^[\w-]{11}$/.test(id)) continue;
+
+      const card = link.closest(CARD_SELECTOR) || link.parentElement || document;
+      const title = textFrom(card, [
+        '#video-title',
+        '.yt-lockup-metadata-view-model__title',
+        'a#video-title-link',
+      ]) ||
+        link.getAttribute('title') || '(タイトルなし)';
+      const channel = textFrom(card, [
+        '#channel-name a',
+        'ytd-channel-name #text',
+        '#channel-name',
+        '.yt-lockup-metadata-view-model__metadata a',
+        '.yt-content-metadata-view-model__metadata-row',
+      ]) || '(チャンネル名なし)';
+      const duration = textFrom(card, [
+        'ytd-thumbnail-overlay-time-status-renderer #text',
+        'ytd-thumbnail-overlay-time-status-renderer',
+        '.ytd-thumbnail-overlay-time-status-renderer',
+        'yt-thumbnail-view-model .yt-thumbnail-overlay-badge__text',
+        '.yt-thumbnail-overlay-badge__text',
+      ]) || '(長さなし)';
+
+      if (!videos.has(id)) videos.set(id, [channel, title, duration]);
+    }
+
+    return videos;
+  }
+
+  function openList() {
+    const popup = window.open('', '_blank');
+    if (!popup) return;
+
+    popup.document.title = 'YouTube video list';
+    const pre = popup.document.createElement('pre');
+    const videos = collectVideos();
+    const rows = [
+      ['ID', 'チャンネル名', 'タイトル', 'アップロード日時 YYYYMMDDHHmm.SS', 'アップロード日時 MM/DD/YYYY HH:mm:ss', '動画の長さ'],
+      ...[...videos].map(([id, values]) => [id, values[0], values[1], '', '', values[2]]),
+    ];
+    pre.textContent = rows.map((row) => row.map(csvCell).join(',')).join('\n') || '動画が見つかりませんでした。';
+    popup.document.body.replaceChildren(pre);
+  }
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key.toLowerCase() !== HOTKEY ||
+        !event.metaKey || !event.altKey || !event.shiftKey || !event.ctrlKey ||
+        event.repeat) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+    openList();
+  }, true);
+})();
