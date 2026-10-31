@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube video metadata list
 // @namespace    local.youtube-video-list
-// @version      1.0.7
+// @version      1.0.8
 // @description  Open a text list of YouTube video metadata on the current page.
 // @match        https://www.youtube.com/*
 // @downloadURL  https://raw.githubusercontent.com/neconohitomi/youtubeVideoList/main/youtube-video-list.user.js
@@ -131,24 +131,33 @@
 
   function collectVideos() {
     const videos = new Map();
-    const contentAreas = document.querySelectorAll(
+    const rangeSelectors = [
       'ytd-app > #content > ytd-page-manager > ytd-browse > ' +
       'ytd-two-column-browse-results-renderer > #primary > ' +
-      'ytd-rich-grid-renderer > #contents'
-    );
-    if (contentAreas.length !== 1) return videos;
-    const contents = contentAreas[0];
+      'ytd-rich-grid-renderer > #contents',
+      'ytd-app > #content > ytd-page-manager > ytd-browse > ' +
+      'ytd-two-column-browse-results-renderer > #primary > ' +
+      'ytd-section-list-renderer > #contents > ytd-item-section-renderer > ' +
+      '#contents > ytd-playlist-video-list-renderer > #contents',
+    ];
+    const contentAreas = rangeSelectors.flatMap((selector) => {
+      const matches = document.querySelectorAll(selector);
+      return matches.length === 1 ? [matches[0]] : [];
+    });
+    if (!contentAreas.length) return videos;
 
     const allowedIds = new Set();
-    for (const link of contents.querySelectorAll('a[href]')) {
-      try {
-        const url = new URL(link.href, location.href);
-        if (url.hostname === 'www.youtube.com' && url.pathname === '/watch') {
-          const id = url.searchParams.get('v');
-          if (id && /^[\w-]{11}$/.test(id)) allowedIds.add(id);
+    for (const contents of contentAreas) {
+      for (const link of contents.querySelectorAll('a[href]')) {
+        try {
+          const url = new URL(link.href, location.href);
+          if (url.hostname === 'www.youtube.com' && url.pathname === '/watch') {
+            const id = url.searchParams.get('v');
+            if (id && /^[\w-]{11}$/.test(id)) allowedIds.add(id);
+          }
+        } catch {
+          // Ignore malformed or non-video links inside the selected contents areas.
         }
-      } catch {
-        // Ignore malformed or non-video links inside the selected contents area.
       }
     }
 
@@ -156,7 +165,7 @@
     // in ytInitialData; only include IDs also present in the selected DOM area.
     extractFromInitialData(window.ytInitialData, videos, allowedIds);
 
-    for (const link of contents.querySelectorAll('a[href]')) {
+    for (const link of contentAreas.flatMap((contents) => [...contents.querySelectorAll('a[href]')])) {
       let url;
       try {
         url = new URL(link.href, location.href);
