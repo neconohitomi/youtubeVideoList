@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube video metadata list
 // @namespace    local.youtube-video-list
-// @version      1.0.4
+// @version      1.0.6
 // @description  Open a text list of YouTube video metadata on the current page.
 // @match        https://www.youtube.com/*
 // @run-at       document-idle
@@ -82,6 +82,51 @@
     return `"${String(value ?? '').replace(/"/g, '""')}"`;
   }
 
+  function parsePublishedDate(html) {
+    const metaTag = (html.match(/<meta\b[^>]*>/gi) || [])
+      .find((tag) => /\bitemprop\s*=\s*["']datePublished["']/i.test(tag));
+    const dateTime = metaTag?.match(/\bcontent\s*=\s*(["'])(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/i);
+    if (dateTime) {
+      const [, , year, month, day, hour, minute, second] = dateTime;
+      return [`${year}${month}${day}${hour}${minute}.${second}`, `${month}/${day}/${year} ${hour}:${minute}:${second}`];
+    }
+
+    const publishDate = html.match(/"publishDate"\s*:\s*\{\s*"simpleText"\s*:\s*"(\d{1,2})\/(\d{1,2})\/(\d{4})"/) ;
+    if (publishDate) {
+      const [, monthValue, dayValue, year] = publishDate;
+      const month = monthValue.padStart(2, '0');
+      const day = dayValue.padStart(2, '0');
+      return [`${year}${month}${day}`, `${month}/${day}/${year}`];
+    }
+    return ['', ''];
+  }
+
+  async function fetchPublishedDate(id) {
+    try {
+      const response = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(id)}`, {
+        credentials: 'include',
+        redirect: 'follow',
+      });
+      if (!response.ok) return ['', ''];
+      const html = await response.text();
+      return parsePublishedDate(html);
+    } catch {
+      return ['', ''];
+    }
+  }
+
+  async function fetchDates(videos) {
+    const entries = [...videos.entries()];
+    let next = 0;
+    await Promise.all(Array.from({ length: Math.min(4, entries.length) }, async () => {
+      while (next < entries.length) {
+        const index = next++;
+        entries[index].push(...await fetchPublishedDate(entries[index][0]));
+      }
+    }));
+    return entries;
+  }
+
   function collectVideos() {
     const videos = new Map();
     const contentAreas = document.querySelectorAll(
@@ -156,12 +201,17 @@
     popup.document.title = 'YouTube video list';
     const pre = popup.document.createElement('pre');
     const videos = collectVideos();
-    const rows = [
-      ['ID', 'チャンネル名', 'タイトル', 'アップロード日時 YYYYMMDDHHmm.SS', 'アップロード日時 MM/DD/YYYY HH:mm:ss', '動画の長さ'],
-      ...[...videos].map(([id, values]) => [id, values[0], values[1], '', '', values[2]]),
-    ];
-    pre.textContent = rows.map((row) => row.map(csvCell).join(',')).join('\n') || '動画が見つかりませんでした。';
     popup.document.body.replaceChildren(pre);
+    pre.textContent = '公開日時を取得しています…';
+    fetchDates(videos).then((entries) => {
+      const rows = [
+        ['ID', 'チャンネル名', 'タイトル', 'アップロード日時 YYYYMMDDHHmm.SS', 'アップロード日時 MM/DD/YYYY HH:mm:ss', '動画の長さ'],
+        ...entries.map(([id, values, compactDate, readableDate]) => [id, values[0], values[1], compactDate, readableDate, values[2]]),
+      ];
+      pre.textContent = rows.map((row) => row.map(csvCell).join(',')).join('\n');
+    }).catch((error) => {
+      pre.textContent = `日時処理エラー: ${error?.name || 'Error'}: ${error?.message || String(error)}`;
+    });
   }
 
   document.addEventListener('keydown', (event) => {
