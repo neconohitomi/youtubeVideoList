@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube video metadata list
 // @namespace    local.youtube-video-list
-// @version      1.0.8
+// @version      1.0.9
 // @description  Open a text list of YouTube video metadata on the current page.
 // @match        https://www.youtube.com/*
 // @downloadURL  https://raw.githubusercontent.com/neconohitomi/youtubeVideoList/main/youtube-video-list.user.js
@@ -43,6 +43,39 @@
     }
   }
 
+  function parseAssignedJson(source, variableName) {
+    const marker = new RegExp(`(?:window\\.)?${variableName}\\s*=`).exec(source);
+    if (!marker) return null;
+    const start = source.indexOf('{', marker.index + marker[0].length);
+    if (start < 0) return null;
+    let depth = 0;
+    let quoted = false;
+    let escaped = false;
+    for (let i = start; i < source.length; i++) {
+      const ch = source[i];
+      if (quoted) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') quoted = false;
+      } else if (ch === '"') quoted = true;
+      else if (ch === '{') depth++;
+      else if (ch === '}' && --depth === 0) {
+        try { return JSON.parse(source.slice(start, i + 1)); } catch { return null; }
+      }
+    }
+    return null;
+  }
+
+  function getInitialData() {
+    if (window.ytInitialData) return window.ytInitialData;
+    for (const script of document.scripts) {
+      if (!script.textContent?.includes('ytInitialData')) continue;
+      const data = parseAssignedJson(script.textContent, 'ytInitialData');
+      if (data) return data;
+    }
+    return null;
+  }
+
   function extractFromInitialData(data, videos, allowedIds) {
     if (!data) return;
 
@@ -60,13 +93,15 @@
           id = part.url.match(/\/vi\/([\w-]{11})\//)?.[1] || '';
         }
       });
-      if (!id || !allowedIds.has(id)) return;
+      if (!id || (allowedIds && !allowedIds.has(id))) return;
 
       const title = metadata.title?.content || '(タイトルなし)';
       const rows = metadata.metadata?.contentMetadataViewModel?.metadataRows || [];
       const rowTexts = rows.flatMap((row) => (row.metadataParts || [])
         .map((part) => part.text?.content || '')).filter(Boolean);
-      const channel = rowTexts[0] || '(チャンネル名なし)';
+      const channel = rowTexts.find((text) =>
+        !/回視聴|(?:\d+(?:\.\d+)?\s*(?:万|億|K|M|B))|\d+\s*(?:秒|分|時間|日|週間|か月|ヶ月|年)前/.test(text)
+      ) || document.querySelector('meta[property="og:title"]')?.content || '(チャンネル名なし)';
 
       let duration = '';
       walk(model.contentImage?.thumbnailViewModel?.overlays, (part) => {
@@ -144,7 +179,22 @@
       const matches = document.querySelectorAll(selector);
       return matches.length === 1 ? [matches[0]] : [];
     });
-    if (!contentAreas.length) return videos;
+    const initialData = getInitialData();
+    if (!contentAreas.length) {
+      const tabs = initialData?.contents?.twoColumnBrowseResultsRenderer?.tabs || [];
+      const selectedTab = tabs.find((item) => item.tabRenderer?.selected &&
+        item.tabRenderer?.content?.richGridRenderer);
+      if (selectedTab) {
+        extractFromInitialData(selectedTab.tabRenderer.content.richGridRenderer, videos, null);
+      } else {
+        const playlistSections = [];
+        walk(initialData, (node) => {
+          if (node.playlistVideoListRenderer?.contents) playlistSections.push(node.playlistVideoListRenderer);
+        });
+        for (const section of playlistSections) extractFromInitialData(section, videos, null);
+      }
+      return videos;
+    }
 
     const allowedIds = new Set();
     for (const contents of contentAreas) {
@@ -163,7 +213,7 @@
 
     // YouTube's current home-page cards are stored as lockupViewModel entries
     // in ytInitialData; only include IDs also present in the selected DOM area.
-    extractFromInitialData(window.ytInitialData, videos, allowedIds);
+    extractFromInitialData(initialData, videos, allowedIds);
 
     for (const link of contentAreas.flatMap((contents) => [...contents.querySelectorAll('a[href]')])) {
       let url;
