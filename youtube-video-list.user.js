@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube video metadata list
 // @namespace    local.youtube-video-list
-// @version      1.0.9
+// @version      1.0.10
 // @description  Open a text list of YouTube video metadata on the current page.
 // @match        https://www.youtube.com/*
 // @downloadURL  https://raw.githubusercontent.com/neconohitomi/youtubeVideoList/main/youtube-video-list.user.js
@@ -84,7 +84,7 @@
       const metadata = model?.metadata?.lockupMetadataViewModel;
       if (!model || !metadata) return;
 
-      let id = '';
+      let id = /^[\w-]{11}$/.test(model.contentId || '') ? model.contentId : '';
       walk(model, (part) => {
         if (!id && typeof part.videoId === 'string' && /^[\w-]{11}$/.test(part.videoId)) {
           id = part.videoId;
@@ -180,19 +180,19 @@
       return matches.length === 1 ? [matches[0]] : [];
     });
     const initialData = getInitialData();
+    const tabs = initialData?.contents?.twoColumnBrowseResultsRenderer?.tabs || [];
+    const selectedTab = tabs.find((item) => item.tabRenderer?.selected &&
+      item.tabRenderer?.content?.richGridRenderer);
+    if (selectedTab) {
+      extractFromInitialData(selectedTab.tabRenderer.content.richGridRenderer.contents, videos, null);
+      return videos;
+    }
     if (!contentAreas.length) {
-      const tabs = initialData?.contents?.twoColumnBrowseResultsRenderer?.tabs || [];
-      const selectedTab = tabs.find((item) => item.tabRenderer?.selected &&
-        item.tabRenderer?.content?.richGridRenderer);
-      if (selectedTab) {
-        extractFromInitialData(selectedTab.tabRenderer.content.richGridRenderer, videos, null);
-      } else {
         const playlistSections = [];
         walk(initialData, (node) => {
           if (node.playlistVideoListRenderer?.contents) playlistSections.push(node.playlistVideoListRenderer);
         });
         for (const section of playlistSections) extractFromInitialData(section, videos, null);
-      }
       return videos;
     }
 
@@ -281,7 +281,3 @@
         event.repeat) return;
 
     event.preventDefault();
-    event.stopPropagation();
-    openList();
-  }, true);
-})();
