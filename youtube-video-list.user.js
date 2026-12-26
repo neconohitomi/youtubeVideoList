@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube video metadata list
 // @namespace    local.youtube-video-list
-// @version      1.0.10
+// @version      1.0.12
 // @description  Open a text list of YouTube video metadata on the current page.
 // @match        https://www.youtube.com/*
 // @downloadURL  https://raw.githubusercontent.com/neconohitomi/youtubeVideoList/main/youtube-video-list.user.js
@@ -276,10 +276,12 @@
   }
 
   document.addEventListener('keydown', (event) => {
-    if (event.key.toLowerCase() !== HOTKEY ||
+    if (event.code !== 'KeyA' ||
         !event.metaKey || !event.altKey || !event.shiftKey || !event.ctrlKey ||
         event.repeat) return;
 
     event.preventDefault();
-  })
-})
+    event.stopPropagation();
+    openList();
+  }, true);
+})();
