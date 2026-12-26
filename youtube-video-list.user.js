@@ -281,3 +281,5 @@
         event.repeat) return;
 
     event.preventDefault();
+  })
+})
