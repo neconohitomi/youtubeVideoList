@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         YouTube video metadata list
 // @namespace    local.youtube-video-list
-// @version      1.0.12
+// @version      1.0.13
 // @description  Open a text list of YouTube video metadata on the current page.
 // @match        https://www.youtube.com/*
 // @downloadURL  https://raw.githubusercontent.com/neconohitomi/youtubeVideoList/main/youtube-video-list.user.js
@@ -67,13 +67,22 @@
   }
 
   function getInitialData() {
-    if (window.ytInitialData) return window.ytInitialData;
+    const liveData = window.ytInitialData || null;
+    const hasSelectedVideoTab = (data) =>
+      data?.contents?.twoColumnBrowseResultsRenderer?.tabs?.some((item) =>
+        item.tabRenderer?.selected && item.tabRenderer?.content?.richGridRenderer
+      );
+
+    if (hasSelectedVideoTab(liveData)) return liveData;
+
+    // On YouTube SPA navigation the global can still point to the prior page.
+    // Prefer the data embedded in the current document when it has the target tab.
     for (const script of document.scripts) {
       if (!script.textContent?.includes('ytInitialData')) continue;
       const data = parseAssignedJson(script.textContent, 'ytInitialData');
-      if (data) return data;
+      if (hasSelectedVideoTab(data)) return data;
     }
-    return null;
+    return liveData;
   }
 
   function extractFromInitialData(data, videos, allowedIds) {
